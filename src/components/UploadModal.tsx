@@ -111,8 +111,8 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
 
       setStep("done");
     } catch (err) {
-      console.error(err);
-      setUploadError("Upload failed. Please try again.");
+      const msg = err instanceof Error ? err.message : JSON.stringify(err);
+      setUploadError(`Upload failed: ${msg}`);
       setStep("location");
     }
   }
