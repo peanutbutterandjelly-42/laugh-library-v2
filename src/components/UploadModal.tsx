@@ -107,7 +107,7 @@ export default function UploadModal({ onClose }: Props) {
       const duration = Math.max(1, Math.round(wav.duration));
       const loc = isPublic ? location : null;
 
-      const { error: dbError } = await supabase.from("laughs").insert({
+      const row = {
         id,
         audio_url: audioUrl,
         gif_url: gif,
@@ -117,8 +117,14 @@ export default function UploadModal({ onClose }: Props) {
         location_latitude: loc?.latitude ?? null,
         location_longitude: loc?.longitude ?? null,
         location_country: loc?.country ?? null,
-        owner_token_hash: await sha256Hex(ownerToken),
-      });
+      };
+      let { error: dbError } = await supabase
+        .from("laughs")
+        .insert({ ...row, owner_token_hash: await sha256Hex(ownerToken) });
+      // Database not yet updated with 002_ownership_and_admin.sql: save without ownership info
+      if (dbError?.message.includes("owner_token_hash")) {
+        ({ error: dbError } = await supabase.from("laughs").insert(row));
+      }
       if (dbError) throw dbError;
 
       addMyLaugh({
