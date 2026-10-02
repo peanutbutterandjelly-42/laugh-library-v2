@@ -1,58 +1,62 @@
-const LAUGH_ADJECTIVES = [
-  "Joyful", "Bubbly", "Radiant", "Gleeful", "Merry",
-  "Zesty", "Sunny", "Breezy", "Sparkly", "Giggly",
-  "Bouncy", "Dazzling", "Chipper", "Lively", "Peppy",
-];
+import { MAP_TOP_OFFSET, MAP_WIDTH } from "@/data/worldMap";
 
-const LAUGH_NOUNS = [
-  "Chuckle", "Giggle", "Chortle", "Cackle", "Guffaw",
-  "Snicker", "Titter", "Glee", "Howl", "Roar",
-  "Snort", "Belly Laugh", "Bellow", "Hoot", "Wheeze",
-];
+export const MAX_LAUGH_SECONDS = 30;
 
-export function generateLaughName(): string {
-  const adj = LAUGH_ADJECTIVES[Math.floor(Math.random() * LAUGH_ADJECTIVES.length)];
-  const noun = LAUGH_NOUNS[Math.floor(Math.random() * LAUGH_NOUNS.length)];
-  const num = Math.floor(Math.random() * 9000) + 1000;
-  return `${adj} ${noun} #${num}`;
+function ordinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1: return `${n}st`;
+    case 2: return `${n}nd`;
+    case 3: return `${n}rd`;
+    default: return `${n}th`;
+  }
 }
 
-export function formatDuration(seconds: number): string {
+// "My Laugh", "My 2nd Laugh", "My 3rd Laugh"… based on how many you've saved
+export function nextLaughName(savedCount: number): string {
+  return savedCount === 0 ? "My Laugh" : `My ${ordinal(savedCount + 1)} Laugh`;
+}
+
+export function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-export function formatRelativeTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  if (diffDays < 7) return `${diffDays} days ago`;
-  if (diffDays < 30) return `${Math.floor(diffDays / 7)} weeks ago`;
-  if (diffDays < 365) return `${Math.floor(diffDays / 30)} months ago`;
-  return `${Math.floor(diffDays / 365)} years ago`;
+// Tenths of a second, for the trimmer where laughs are often only a few seconds long
+export function formatTimePrecise(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00.0";
+  const mins = Math.floor(seconds / 60);
+  const secs = (seconds % 60).toFixed(1).padStart(4, "0");
+  return `${mins}:${secs}`;
 }
 
-const OFFENSIVE_WORDS = ["damn", "hell", "crap"];
+const OFFENSIVE_WORDS = [
+  "fuck", "fucking", "motherfucker", "shit", "bitch", "bastard", "asshole",
+  "dickhead", "prick", "cunt", "whore", "slut", "nigger", "faggot", "retard",
+  "spic", "chink", "kike", "wetback", "nazi", "hitler", "rape",
+];
 
+// Whole-word matching, so titles like "Hello" or "classic" aren't blocked
 export function containsOffensiveLanguage(text: string): boolean {
-  const lower = text.toLowerCase();
-  return OFFENSIVE_WORDS.some((word) => lower.includes(word));
+  const words = text.toLowerCase().split(/[^a-z]+/);
+  return words.some((word) => OFFENSIVE_WORDS.includes(word));
 }
 
-export function latLngToSvgPoint(
-  lat: number,
-  lng: number,
-  mapWidth: number,
-  mapHeight: number
-): { x: number; y: number } {
-  const x = ((lng + 180) / 360) * mapWidth;
-  const latRad = (lat * Math.PI) / 180;
-  const mercN = Math.log(Math.tan(Math.PI / 4 + latRad / 2));
-  const y = mapHeight / 2 - (mapWidth * mercN) / (2 * Math.PI);
+// Same Mercator projection used to draw src/data/worldMap.ts
+export function projectToMap(lat: number, lng: number): { x: number; y: number } {
+  const k = MAP_WIDTH / (2 * Math.PI);
+  const clampedLat = Math.max(-85, Math.min(85, lat));
+  const x = ((lng + 180) / 360) * MAP_WIDTH;
+  const y = MAP_TOP_OFFSET - k * Math.log(Math.tan(Math.PI / 4 + (clampedLat * Math.PI) / 360));
   return { x, y };
+}
+
+export async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }

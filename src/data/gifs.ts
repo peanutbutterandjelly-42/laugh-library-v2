@@ -1,53 +1,23 @@
-export type GifOption = {
-  id: string;
-  url: string;
-  label: string;
-};
-
-export const LAUGH_GIFS: GifOption[] = [
-  {
-    id: "rolling",
-    url: "https://media.giphy.com/media/3o7TKMt1VVNkHV2PaE/giphy.gif",
-    label: "Rolling",
-  },
-  {
-    id: "haha",
-    url: "https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif",
-    label: "Ha Ha",
-  },
-  {
-    id: "cracking-up",
-    url: "https://media.giphy.com/media/5GoVLqeAOo6PK/giphy.gif",
-    label: "Cracking Up",
-  },
-  {
-    id: "emoji",
-    url: "https://media.giphy.com/media/GeimqsH0TLDt4/giphy.gif",
-    label: "Emoji Laugh",
-  },
-  {
-    id: "can't-stop",
-    url: "https://media.giphy.com/media/QMHoU66sBXqqLqYvGO/giphy.gif",
-    label: "Can't Stop",
-  },
-  {
-    id: "tears",
-    url: "https://media.giphy.com/media/Fkmgse8ViM3Hq/giphy.gif",
-    label: "Tears of Joy",
-  },
-  {
-    id: "penguin",
-    url: "https://media.giphy.com/media/nFM6B369BCnfc/giphy.gif",
-    label: "Penguin Laughs",
-  },
-  {
-    id: "belly",
-    url: "https://media.giphy.com/media/3oz8xLd9QJsyEd83yE/giphy.gif",
-    label: "Belly Laugh",
-  },
-  {
-    id: "silent",
-    url: "https://media.giphy.com/media/l3q2zMgCkHGJyv0TC/giphy.gif",
-    label: "Silent Laugh",
-  },
+export const LAUGH_GIFS: string[] = [
+  "/gifs/laugh-1.gif",
+  "/gifs/laugh-2.gif",
+  "/gifs/laugh-3.gif",
+  "/gifs/laugh-4.gif",
+  "/gifs/laugh-5.gif",
+  "/gifs/laugh-6.gif",
+  "/gifs/laugh-7.gif",
 ];
+
+// Laughs saved by v1 point at its old file names, e.g. "/THELAUGH5.gif"
+// or "/LAUGH7 copy copy copy.gif". Map those to the same GIFs here.
+export function resolveGif(url: string | null): string {
+  if (!url) return LAUGH_GIFS[0];
+  const legacy = url.match(/^\/(?:THE)?LAUGH(\d)[^/]*\.gif$/i);
+  if (legacy) return LAUGH_GIFS[Number(legacy[1]) - 1] ?? LAUGH_GIFS[0];
+  return url;
+}
+
+// laugh-6 has extra empty space around the face, so it's drawn a little larger
+export function isLargeGif(url: string): boolean {
+  return url.includes("laugh-6");
+}

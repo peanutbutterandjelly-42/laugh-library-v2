@@ -64,6 +64,21 @@ Open [http://localhost:3000](http://localhost:3000).
 2. Vercel will show you DNS records to add at your domain registrar
 3. Add the records and wait for DNS propagation (~15 min)
 
+## Site owner (admin) setup
+
+Only the site owner can remove public laughs. Visitors can delete their own laughs only while they're private.
+
+1. Run `supabase/migrations/002_ownership_and_admin.sql` in the Supabase **SQL Editor**. It lists `janethefrayne@gmail.com` as the owner.
+2. **Authentication → Users → Add user**: create `janethefrayne@gmail.com`.
+3. **Authentication → Sign In / Providers**: turn **off** "Allow new users to sign up", so nobody else can create an account.
+4. **Authentication → URL Configuration**: set Site URL to `https://laughlibrary.org` and add these Redirect URLs:
+   - `http://localhost:3000/admin`
+   - `https://laughlibrary.org/admin`
+   - `https://www.laughlibrary.org/admin`
+5. Visit `/admin`, enter the owner email, and open the emailed link. A green **Owner** badge appears in the header, and every laugh's ⋮ menu gets **Remove from site**.
+
+Removed laughs get `moderation_status = 'removed'`; set it back to `active` in the Table Editor to restore one.
+
 ## Adding auth later
 
 The schema and RLS policies are designed to slot in Supabase Auth with minimal changes:

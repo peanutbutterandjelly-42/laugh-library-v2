@@ -1,18 +1,23 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Gluten } from "next/font/google";
+import SiteShell from "@/components/SiteShell";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"] });
+const gluten = Gluten({
+  subsets: ["latin"],
+  weight: ["400", "500", "700"],
+  variable: "--font-gluten",
+});
 
 export const metadata: Metadata = {
-  title: "Laugh Library — Share Joy from Around the World",
-  description:
-    "Upload and discover laughs from every corner of the globe. Laughter bridges gaps, brings people together, and spreads universal joy.",
+  title: "The Laugh Library",
+  description: "A global gallery of laughter from around the world.",
+  icons: { icon: "/favicon.svg" },
   openGraph: {
-    title: "Laugh Library",
+    title: "The Laugh Library",
     description: "The universal echo for happiness.",
     url: "https://laughlibrary.org",
-    siteName: "Laugh Library",
+    siteName: "The Laugh Library",
   },
 };
 
@@ -22,8 +27,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className={inter.className}>{children}</body>
+    <html lang="en" className={gluten.variable}>
+      <body className="font-gluten bg-gray-50">
+        <SiteShell>{children}</SiteShell>
+      </body>
     </html>
   );
 }

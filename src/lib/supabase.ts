@@ -5,6 +5,9 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "placeholde
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+export const LAUGH_COLUMNS =
+  "id, audio_url, gif_url, duration, title, is_public, location_latitude, location_longitude, location_country, created_at";
+
 export type Laugh = {
   id: string;
   audio_url: string;
@@ -14,8 +17,6 @@ export type Laugh = {
   is_public: boolean;
   location_latitude: number | null;
   location_longitude: number | null;
-  location_city: string | null;
   location_country: string | null;
-  moderation_status: "active" | "flagged" | "removed";
   created_at: string;
 };

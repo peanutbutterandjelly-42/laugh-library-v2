@@ -1,254 +1,295 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { Loader, Mic, Save, Upload, Video, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { generateLaughName, containsOffensiveLanguage } from "@/lib/utils";
+import { decodeAudio } from "@/lib/audio";
+import { containsOffensiveLanguage, nextLaughName, sha256Hex } from "@/lib/utils";
+import { LAUGH_GIFS } from "@/data/gifs";
 import AudioRecorder from "./AudioRecorder";
 import AudioTrimmer from "./AudioTrimmer";
 import GifSelector from "./GifSelector";
 import PrivacyConsentModal from "./PrivacyConsentModal";
 import LocationConsentModal, { type LocationData } from "./LocationConsentModal";
-import type { GifOption } from "@/data/gifs";
+import { useSite } from "./SiteShell";
 
-type Step = "record" | "trim" | "details" | "privacy" | "location" | "uploading" | "done";
+type Step = "options" | "record" | "processing" | "trim" | "privacy" | "location" | "details";
+
+const TITLES: Partial<Record<Step, string>> = {
+  options: "Upload a Laugh!",
+  record: "Record Your Laugh",
+  processing: "Upload a Laugh!",
+  trim: "Trim Your Laugh",
+  details: "Save Your Laugh",
+};
+
+const MAX_FILE_MB = 100;
 
 type Props = {
   onClose: () => void;
-  onSuccess: () => void;
 };
 
-export default function UploadModal({ onClose, onSuccess }: Props) {
-  const [step, setStep] = useState<Step>("record");
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [trimStart, setTrimStart] = useState(0);
-  const [trimEnd, setTrimEnd] = useState(0);
-  const [trimDuration, setTrimDuration] = useState(0);
+export default function UploadModal({ onClose }: Props) {
+  const { myLaughs, addMyLaugh } = useSite();
+  const [step, setStep] = useState<Step>("options");
+  const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
+  const [wav, setWav] = useState<{ blob: Blob; duration: number } | null>(null);
+  const [isPublic, setIsPublic] = useState(false);
+  const [location, setLocation] = useState<LocationData | null>(null);
   const [title, setTitle] = useState("");
-  const [titlePlaceholder] = useState(generateLaughName());
-  const [selectedGif, setSelectedGif] = useState<GifOption | null>(null);
-  const [isPublic, setIsPublic] = useState(true);
-  const [location, setLocation] = useState<LocationData | null | undefined>(undefined);
-  const [titleError, setTitleError] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const [gif, setGif] = useState(LAUGH_GIFS[0]);
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const defaultTitle = nextLaughName(myLaughs.length);
+  const busy = isSaving || step === "processing";
 
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
     };
-  }, [onClose]);
+  }, [onClose, busy]);
 
-  function handleRecordingReady(blob: Blob) {
-    setAudioBlob(blob);
-    setStep("trim");
+  async function loadAudio(blob: Blob) {
+    setError(null);
+    setStep("processing");
+    try {
+      setBuffer(await decodeAudio(blob));
+      setStep("trim");
+    } catch {
+      setError("We couldn't read the audio in that file. Try a different file, or record your laugh instead.");
+      setStep("options");
+    }
   }
 
-  function handleTrimComplete(start: number, end: number, dur: number) {
-    setTrimStart(start);
-    setTrimEnd(end);
-    setTrimDuration(dur);
-    setStep("details");
-  }
-
-  function handleDetailsContinue() {
-    const effectiveTitle = title.trim() || titlePlaceholder;
-    if (containsOffensiveLanguage(effectiveTitle)) {
-      setTitleError("Please choose a different title.");
+  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("audio/") && !file.type.startsWith("video/")) {
+      setError("Please choose an audio or video file.");
       return;
     }
-    setTitleError(null);
-    setStep("privacy");
+    if (file.size > MAX_FILE_MB * 1024 * 1024) {
+      setError(`That file is too big. Please choose one under ${MAX_FILE_MB} MB.`);
+      return;
+    }
+    loadAudio(file);
   }
 
-  function handlePrivacyChoice(pub: boolean) {
-    setIsPublic(pub);
-    setStep("location");
-  }
+  async function save() {
+    if (!wav) return;
+    const finalTitle = title.trim() || defaultTitle;
+    if (containsOffensiveLanguage(finalTitle)) {
+      setError("Please keep titles friendly! Choose a different title for your laugh.");
+      return;
+    }
 
-  function handleLocationChoice(loc: LocationData | null) {
-    setLocation(loc);
-    uploadLaugh(loc);
-  }
-
-  async function uploadLaugh(loc: LocationData | null) {
-    if (!audioBlob) return;
-    setStep("uploading");
-    setUploadError(null);
-
+    setIsSaving(true);
+    setError(null);
     try {
-      const fileName = `laugh-${Date.now()}.webm`;
+      const id = crypto.randomUUID();
+      const ownerToken = crypto.randomUUID();
+      const fileName = `${id}.wav`;
+
       const { error: storageError } = await supabase.storage
         .from("laughs")
-        .upload(fileName, audioBlob, { contentType: audioBlob.type, upsert: false });
-
+        .upload(fileName, wav.blob, { contentType: "audio/wav", upsert: false });
       if (storageError) throw storageError;
 
-      const { data: urlData } = supabase.storage
-        .from("laughs")
-        .getPublicUrl(fileName);
-
-      const effectiveTitle = title.trim() || titlePlaceholder;
+      const audioUrl = supabase.storage.from("laughs").getPublicUrl(fileName).data.publicUrl;
+      const duration = Math.max(1, Math.round(wav.duration));
+      const loc = isPublic ? location : null;
 
       const { error: dbError } = await supabase.from("laughs").insert({
-        audio_url: urlData.publicUrl,
-        gif_url: selectedGif?.url ?? null,
-        duration: Math.round(trimDuration),
-        title: effectiveTitle,
+        id,
+        audio_url: audioUrl,
+        gif_url: gif,
+        duration,
+        title: finalTitle,
         is_public: isPublic,
         location_latitude: loc?.latitude ?? null,
         location_longitude: loc?.longitude ?? null,
-        location_city: loc?.city ?? null,
         location_country: loc?.country ?? null,
+        owner_token_hash: await sha256Hex(ownerToken),
       });
-
       if (dbError) throw dbError;
 
-      setStep("done");
+      addMyLaugh({
+        id,
+        title: finalTitle,
+        gif_url: gif,
+        audio_url: audioUrl,
+        duration,
+        is_public: isPublic,
+        created_at: new Date().toISOString(),
+        owner_token: ownerToken,
+      });
+      onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : JSON.stringify(err);
-      setUploadError(`Upload failed: ${msg}`);
-      setStep("location");
+      const message = err instanceof Error ? err.message : (err as { message?: string })?.message ?? String(err);
+      setError(
+        message.includes("owner_token_hash")
+          ? "The database needs a quick update first: run supabase/migrations/002_ownership_and_admin.sql in the Supabase SQL Editor."
+          : `Upload failed: ${message}`
+      );
+      setIsSaving(false);
     }
   }
 
-  const STEPS: Step[] = ["record", "trim", "details", "privacy", "location"];
-  const stepIndex = STEPS.indexOf(step);
+  const isConsentStep = step === "privacy" || step === "location";
 
   return (
-    <div
-      ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === overlayRef.current) onClose();
-      }}
-    >
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100">
-          <h2 className="text-lg font-bold text-stone-800">Share Your Laugh</h2>
-          <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-stone-100 flex items-center justify-center text-stone-400 hover:text-stone-600 transition-colors"
-          >
-            ✕
-          </button>
-        </div>
-
-        {stepIndex >= 0 && (
-          <div className="flex gap-1 px-5 pt-3">
-            {STEPS.map((s, i) => (
-              <div
-                key={s}
-                className={`h-1 flex-1 rounded-full transition-all ${
-                  i <= stepIndex ? "bg-amber-400" : "bg-stone-100"
-                }`}
-              />
-            ))}
-          </div>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div
+        className={`bg-white rounded-xl shadow-xl w-full max-h-[90vh] overflow-y-auto ${isConsentStep ? "max-w-md" : "max-w-2xl"}`}
+        role="dialog"
+        aria-modal="true"
+      >
+        {step === "privacy" && (
+          <PrivacyConsentModal
+            onConsent={(pub) => {
+              setIsPublic(pub);
+              setStep(pub ? "location" : "details");
+            }}
+            onDecline={() => {
+              setIsPublic(false);
+              setStep("details");
+            }}
+          />
         )}
 
-        <div className="p-5">
-          {step === "record" && (
-            <AudioRecorder
-              onRecordingComplete={handleRecordingReady}
-              onFileUpload={handleRecordingReady}
-            />
-          )}
+        {step === "location" && (
+          <LocationConsentModal
+            onConsent={(loc) => {
+              setLocation(loc);
+              setStep("details");
+            }}
+            onSkip={() => {
+              setLocation(null);
+              setStep("details");
+            }}
+          />
+        )}
 
-          {step === "trim" && audioBlob && (
-            <AudioTrimmer
-              audioBlob={audioBlob}
-              onTrimComplete={handleTrimComplete}
-            />
-          )}
-
-          {step === "details" && (
-            <div className="space-y-5">
-              <div>
-                <label className="text-sm font-medium text-stone-700 block mb-1.5">
-                  Name your laugh
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    setTitleError(null);
-                  }}
-                  placeholder={titlePlaceholder}
-                  maxLength={80}
-                  className="w-full px-3 py-2.5 border border-stone-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
-                />
-                {titleError && (
-                  <p className="mt-1 text-xs text-red-600">{titleError}</p>
-                )}
-                <p className="mt-1 text-xs text-stone-400">
-                  Leave blank to use: &ldquo;{titlePlaceholder}&rdquo;
-                </p>
-              </div>
-
-              <GifSelector selected={selectedGif} onSelect={setSelectedGif} />
-
-              <button
-                onClick={handleDetailsContinue}
-                className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-xl transition-all active:scale-95"
-              >
-                Continue →
+        {!isConsentStep && (
+          <>
+            <div className="flex justify-between items-center p-4 border-b sticky top-0 bg-white z-20">
+              <h2 className="text-xl">{TITLES[step]}</h2>
+              <button onClick={onClose} disabled={busy} className="text-gray-500 hover:text-gray-700 disabled:opacity-40" aria-label="Close">
+                <X className="h-6 w-6" />
               </button>
             </div>
-          )}
 
-          {step === "privacy" && (
-            <PrivacyConsentModal onChoice={handlePrivacyChoice} />
-          )}
+            <div className="p-6">
+              {error && <div className="bg-red-100 text-red-700 p-3 rounded-md mb-4">{error}</div>}
 
-          {step === "location" && (
-            <div className="space-y-4">
-              {uploadError && (
-                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl">
-                  {uploadError}
+              {step === "options" && (
+                <div className="space-y-4">
+                  <button onClick={() => setStep("record")} className="w-full py-4 flex items-center justify-center gap-3 btn btn-primary">
+                    <Mic className="h-5 w-5" />
+                    Record a Laugh
+                  </button>
+                  <Divider />
+                  <label className="w-full py-4 flex items-center justify-center gap-3 btn btn-outline cursor-pointer">
+                    <Upload className="h-5 w-5" />
+                    Upload Audio File
+                    <input type="file" accept="audio/*" className="hidden" onChange={handleFile} />
+                  </label>
+                  <Divider />
+                  <label className="w-full py-4 flex items-center justify-center gap-3 btn btn-outline cursor-pointer">
+                    <Video className="h-5 w-5" />
+                    Upload Video File
+                    <input type="file" accept="video/*" className="hidden" onChange={handleFile} />
+                  </label>
+                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm text-blue-800">
+                    <strong>💡 Video Upload:</strong> Upload any video file and we&apos;ll automatically extract the audio
+                    for your laugh library!
+                  </div>
                 </div>
               )}
-              <LocationConsentModal onChoice={handleLocationChoice} />
-            </div>
-          )}
 
-          {step === "uploading" && (
-            <div className="flex flex-col items-center gap-4 py-10">
-              <div className="w-12 h-12 border-4 border-amber-200 border-t-amber-500 rounded-full animate-spin" />
-              <p className="text-stone-600 font-medium">Uploading your laugh…</p>
-              <p className="text-sm text-stone-400">Spreading joy to the world 🌍</p>
-            </div>
-          )}
+              {step === "record" && <AudioRecorder onComplete={loadAudio} onCancel={() => setStep("options")} />}
 
-          {step === "done" && (
-            <div className="flex flex-col items-center gap-4 py-8 text-center">
-              <span className="text-6xl">🎉</span>
-              <h3 className="text-xl font-bold text-stone-800">
-                Your laugh is live!
-              </h3>
-              <p className="text-stone-500 text-sm max-w-xs">
-                {isPublic
-                  ? "Your laugh is now in the gallery and on the world map. Thanks for spreading joy!"
-                  : "Your laugh has been saved privately."}
-              </p>
-              <button
-                onClick={() => {
-                  onSuccess();
-                  onClose();
-                }}
-                className="mt-2 px-6 py-3 bg-amber-500 hover:bg-amber-600 text-white font-semibold rounded-xl transition-all active:scale-95"
-              >
-                Back to the Library
-              </button>
+              {step === "processing" && (
+                <div className="bg-blue-100 border border-blue-300 p-4 rounded-md flex items-center gap-3">
+                  <Loader className="h-5 w-5 text-blue-600 animate-spin" />
+                  <div>
+                    <p className="text-blue-700 font-medium text-sm">Processing your audio...</p>
+                    <p className="text-blue-600 text-sm">This may take a moment for longer videos.</p>
+                  </div>
+                </div>
+              )}
+
+              {step === "trim" && buffer && (
+                <AudioTrimmer
+                  buffer={buffer}
+                  onCancel={() => setStep("options")}
+                  onComplete={(blob, duration) => {
+                    setWav({ blob, duration });
+                    setError(null);
+                    setStep("privacy");
+                  }}
+                />
+              )}
+
+              {step === "details" && (
+                <div className="space-y-6">
+                  <div>
+                    <label htmlFor="laugh-title" className="block text-sm font-medium text-gray-700 mb-1">
+                      Title
+                    </label>
+                    <input
+                      id="laugh-title"
+                      type="text"
+                      value={title}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        setError(null);
+                      }}
+                      placeholder={defaultTitle}
+                      maxLength={80}
+                      disabled={isSaving}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">Leave blank to use: &quot;{defaultTitle}&quot;</p>
+                  </div>
+
+                  <GifSelector selected={gif} onSelect={setGif} />
+
+                  <div className="flex justify-end gap-3">
+                    <button onClick={() => setStep(isPublic ? "location" : "privacy")} disabled={isSaving} className="btn btn-outline">
+                      Back
+                    </button>
+                    <button onClick={save} disabled={isSaving} className="btn btn-primary flex items-center gap-2">
+                      {isSaving ? <Loader className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
+                      {isSaving ? "Saving..." : "Save My Laugh"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Divider() {
+  return (
+    <div className="relative">
+      <div className="absolute inset-0 flex items-center">
+        <div className="w-full border-t border-gray-300" />
+      </div>
+      <div className="relative flex justify-center text-sm">
+        <span className="px-2 bg-white text-gray-500">or</span>
       </div>
     </div>
   );

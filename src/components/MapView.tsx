@@ -1,165 +1,174 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { supabase, type Laugh } from "@/lib/supabase";
-import { latLngToSvgPoint } from "@/lib/utils";
+import { useEffect, useMemo, useState } from "react";
+import { Globe, Loader, MapPin, Smile } from "lucide-react";
+import { MAP_HEIGHT, MAP_WIDTH, WORLD_LAND_PATH } from "@/data/worldMap";
+import { projectToMap } from "@/lib/utils";
+import { useSite } from "./SiteShell";
+import SplitFlapCounter from "./SplitFlapCounter";
 
-const MAP_WIDTH = 1000;
-const MAP_HEIGHT = 507;
+const REFRESH_MS = 20000;
 
-type TooltipData = {
+type Pin = {
+  key: string;
   x: number;
   y: number;
-  laugh: Laugh;
+  country: string | null;
+  titles: string[];
 };
 
 export default function MapView() {
-  const [laughs, setLaughs] = useState<Laugh[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [tooltip, setTooltip] = useState<TooltipData | null>(null);
+  const { publicLaughs, loading, refreshPublicLaughs } = useSite();
+  const [activePin, setActivePin] = useState<string | null>(null);
 
+  // Check for new laughs while the map is open, so pins and the counter update live
   useEffect(() => {
-    async function fetchLaughs() {
-      const { data } = await supabase
-        .from("laughs")
-        .select("*")
-        .eq("is_public", true)
-        .eq("moderation_status", "active")
-        .is("deleted_at", null)
-        .eq("deleted_by_user", false)
-        .not("location_latitude", "is", null)
-        .not("location_longitude", "is", null);
+    const timer = setInterval(() => {
+      if (!document.hidden) refreshPublicLaughs();
+    }, REFRESH_MS);
+    const onVisible = () => {
+      if (!document.hidden) refreshPublicLaughs();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [refreshPublicLaughs]);
 
-      setLaughs((data as Laugh[]) ?? []);
-      setLoading(false);
+  const located = publicLaughs.filter((l) => l.location_latitude != null && l.location_longitude != null);
+
+  // Laughs from the same (rounded) spot share one pin
+  const pins = useMemo(() => {
+    const byPlace = new Map<string, Pin>();
+    for (const l of located) {
+      const lat = Number(l.location_latitude);
+      const lng = Number(l.location_longitude);
+      const key = `${lat.toFixed(1)},${lng.toFixed(1)}`;
+      const existing = byPlace.get(key);
+      const title = l.title || "Untitled Laugh";
+      if (existing) {
+        existing.titles.push(title);
+      } else {
+        byPlace.set(key, { key, ...projectToMap(lat, lng), country: l.location_country, titles: [title] });
+      }
     }
-    fetchLaughs();
-  }, []);
-
-  const pins = laughs
-    .filter((l) => l.location_latitude != null && l.location_longitude != null)
-    .map((l) => ({
-      laugh: l,
-      ...latLngToSvgPoint(l.location_latitude!, l.location_longitude!, MAP_WIDTH, MAP_HEIGHT),
-    }));
+    return Array.from(byPlace.values());
+  }, [located]);
 
   return (
-    <div className="space-y-4">
-      <div className="text-center">
-        <h2 className="text-2xl font-bold text-stone-800">Laughs Around the World</h2>
-        <p className="text-stone-500 text-sm mt-1">
-          {loading ? "Loading…" : `${pins.length} laugh${pins.length !== 1 ? "s" : ""} pinned worldwide`}
-        </p>
-      </div>
-
-      <div className="relative rounded-2xl overflow-hidden border border-amber-200 bg-sky-100 shadow-md">
-        <svg
-          viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-          className="w-full h-auto"
-          onClick={() => setTooltip(null)}
-        >
-          {/* Ocean background */}
-          <rect width={MAP_WIDTH} height={MAP_HEIGHT} fill="#bae6fd" />
-
-          {/* World map SVG paths — simplified Mercator continents */}
-          <WorldMapPaths />
-
-          {/* Laugh pins */}
-          {pins.map(({ laugh, x, y }) => (
-            <g
-              key={laugh.id}
-              transform={`translate(${x}, ${y})`}
-              className="cursor-pointer"
-              onClick={(e) => {
-                e.stopPropagation();
-                setTooltip({ x, y, laugh });
-              }}
-            >
-              {/* Pulse ring */}
-              <circle r={12} fill="#f59e0b" opacity={0.3} className="pin-pulse" />
-              {/* Pin body */}
-              <circle r={6} fill="#f59e0b" stroke="#fff" strokeWidth={1.5} />
-              {/* Smiley */}
-              <text
-                textAnchor="middle"
-                dominantBaseline="central"
-                fontSize={7}
-                style={{ userSelect: "none" }}
-              >
-                😂
-              </text>
-            </g>
-          ))}
-        </svg>
-
-        {/* Tooltip */}
-        {tooltip && (
-          <div
-            className="absolute pointer-events-none bg-white rounded-xl shadow-lg border border-amber-200 px-3 py-2 text-sm max-w-[180px] z-10"
-            style={{
-              left: `${(tooltip.x / MAP_WIDTH) * 100}%`,
-              top: `${(tooltip.y / MAP_HEIGHT) * 100}%`,
-              transform: "translate(-50%, -120%)",
-            }}
-          >
-            <p className="font-semibold text-stone-800 truncate">
-              {tooltip.laugh.title || "Anonymous Laugh"}
+    <div className="min-h-screen">
+      <section className="bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-600 text-white py-16 px-4">
+        <div className="container mx-auto flex flex-col md:flex-row items-center justify-center gap-10 md:gap-16">
+          <div className="text-center md:text-left max-w-2xl">
+            <div className="flex justify-center md:justify-start mb-6">
+              <div className="bg-white/20 backdrop-blur-sm p-4 rounded-full">
+                <Globe className="h-12 w-12 text-white" />
+              </div>
+            </div>
+            <h1 className="text-4xl md:text-5xl mb-4">Global Laugh Map</h1>
+            <p className="text-xl">
+              Discover where joy comes from around the world. Each pin represents a moment of laughter shared with our
+              community.
             </p>
-            {tooltip.laugh.location_country && (
-              <p className="text-stone-500 text-xs flex items-center gap-1">
-                📍 {tooltip.laugh.location_country}
-              </p>
-            )}
-            <p className="text-stone-400 text-xs mt-0.5">Spreading joy from here!</p>
           </div>
-        )}
-      </div>
-
-      {pins.length === 0 && !loading && (
-        <div className="text-center text-stone-500 py-6">
-          <p className="text-3xl mb-2">🗺️</p>
-          <p>No laughs on the map yet. Be the first to pin yours!</p>
+          <SplitFlapCounter value={loading ? null : located.length} label="Laughs on the map" />
         </div>
-      )}
-    </div>
-  );
-}
+      </section>
 
-function WorldMapPaths() {
-  return (
-    <g fill="#86efac" stroke="#4ade80" strokeWidth={0.5}>
-      {/* North America */}
-      <path d="M 80 80 L 240 75 L 260 100 L 270 150 L 250 200 L 220 250 L 190 280 L 160 260 L 130 230 L 100 200 L 80 160 L 70 120 Z" />
-      {/* Central America */}
-      <path d="M 190 280 L 210 300 L 200 320 L 185 310 L 175 290 Z" />
-      {/* South America */}
-      <path d="M 200 330 L 240 310 L 280 330 L 300 380 L 290 430 L 260 470 L 230 480 L 200 460 L 185 420 L 190 380 Z" />
-      {/* Europe */}
-      <path d="M 440 60 L 520 55 L 540 80 L 530 110 L 510 130 L 480 120 L 460 100 L 440 90 Z" />
-      {/* Scandinavia */}
-      <path d="M 460 30 L 490 20 L 510 40 L 500 60 L 470 65 L 455 50 Z" />
-      {/* Africa */}
-      <path d="M 440 150 L 540 140 L 570 170 L 580 240 L 570 320 L 540 380 L 500 400 L 460 390 L 430 350 L 420 280 L 415 210 L 430 180 Z" />
-      {/* Asia */}
-      <path d="M 530 50 L 750 40 L 820 80 L 840 130 L 810 170 L 750 190 L 700 200 L 650 210 L 600 200 L 560 180 L 540 150 L 530 110 Z" />
-      {/* Middle East */}
-      <path d="M 540 160 L 600 150 L 620 180 L 610 220 L 580 230 L 550 210 Z" />
-      {/* South Asia */}
-      <path d="M 620 190 L 680 180 L 700 220 L 690 270 L 660 290 L 630 270 L 615 240 Z" />
-      {/* Southeast Asia */}
-      <path d="M 700 200 L 780 190 L 800 220 L 790 260 L 760 270 L 730 250 L 710 230 Z" />
-      {/* East Asia */}
-      <path d="M 750 80 L 840 70 L 870 100 L 870 150 L 840 180 L 800 180 L 770 160 L 750 130 Z" />
-      {/* Japan */}
-      <path d="M 860 100 L 880 90 L 890 110 L 875 130 L 860 120 Z" />
-      {/* Australia */}
-      <path d="M 740 320 L 840 310 L 880 350 L 880 410 L 850 440 L 800 450 L 750 430 L 720 390 L 720 350 Z" />
-      {/* New Zealand */}
-      <path d="M 900 400 L 915 390 L 925 410 L 910 425 Z" />
-      {/* Greenland */}
-      <path d="M 290 20 L 360 15 L 380 40 L 360 65 L 310 70 L 285 50 Z" />
-      {/* UK & Ireland */}
-      <path d="M 430 65 L 450 60 L 455 80 L 440 90 L 428 78 Z" />
-    </g>
+      <section className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+        <div className="container mx-auto px-4 py-12">
+          {loading ? (
+            <div className="flex flex-col items-center py-16">
+              <Loader className="h-8 w-8 text-blue-500 animate-spin mb-2" />
+              <p className="text-gray-600">Loading the world map...</p>
+            </div>
+          ) : located.length === 0 ? (
+            <div className="max-w-2xl mx-auto text-center py-16 px-6 bg-white/70 backdrop-blur-sm rounded-2xl border border-white/30 shadow-lg">
+              <div className="w-24 h-24 mx-auto mb-6 bg-gradient-to-br from-blue-100 to-indigo-100 rounded-full flex items-center justify-center">
+                <MapPin className="h-12 w-12 text-blue-500" />
+              </div>
+              <h3 className="text-2xl text-gray-800 mb-4">No laughs with location yet!</h3>
+              <p className="text-gray-600 mb-8 text-lg leading-relaxed">
+                When people upload laughs and share their location, they&apos;ll appear as pins on this world map. Be
+                the first to put your laugh on the map!
+              </p>
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 max-w-md mx-auto text-sm text-blue-800">
+                <strong>Privacy Note:</strong> Only approximate location is shown on the map. No personal information
+                or audio is shared in this section.
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-7xl mx-auto">
+              <div className="bg-white rounded-2xl shadow-2xl overflow-hidden border border-gray-200">
+                <div
+                  className="relative w-full"
+                  style={{ background: "linear-gradient(135deg, #e0f2fe 0%, #b3e5fc 50%, #81d4fa 100%)" }}
+                  onClick={() => setActivePin(null)}
+                >
+                  <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className="block w-full h-auto" aria-hidden="true">
+                    <defs>
+                      <filter id="landShadow">
+                        <feDropShadow dx="1" dy="1" stdDeviation="1.5" floodOpacity="0.15" />
+                      </filter>
+                    </defs>
+                    <path d={WORLD_LAND_PATH} fill="#6b9080" opacity={0.95} filter="url(#landShadow)" />
+                  </svg>
+
+                  {pins.map((pin, index) => {
+                    const open = activePin === pin.key;
+                    const nearTop = pin.y / MAP_HEIGHT < 0.25;
+                    return (
+                      <button
+                        key={pin.key}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActivePin(open ? null : pin.key);
+                        }}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 group ${open ? "z-30" : "z-20 hover:z-30"}`}
+                        style={{ left: `${(pin.x / MAP_WIDTH) * 100}%`, top: `${(pin.y / MAP_HEIGHT) * 100}%` }}
+                        aria-label={`${pin.titles.length} laugh${pin.titles.length > 1 ? "s" : ""}${pin.country ? ` from ${pin.country}` : ""}`}
+                      >
+                        <div className="relative animate-bounce-in" style={{ animationDelay: `${index * 0.1}s` }}>
+                          <div className="relative w-6 h-6 sm:w-8 sm:h-8 bg-gradient-to-br from-red-400 to-red-600 rounded-full border-2 border-white shadow-lg group-hover:scale-125 transition-transform duration-300 flex items-center justify-center">
+                            <span className="absolute inset-0 bg-red-400 rounded-full animate-ping opacity-60 group-hover:opacity-0" />
+                            <Smile className="relative h-3 w-3 sm:h-4 sm:w-4 text-white" />
+                            {pin.titles.length > 1 && (
+                              <span className="absolute -top-2 -right-2 bg-secondary-400 text-gray-900 text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center border border-white">
+                                {pin.titles.length}
+                              </span>
+                            )}
+                          </div>
+
+                          <div
+                            className={`absolute left-1/2 -translate-x-1/2 ${nearTop ? "top-10" : "bottom-10"} bg-gray-900/95 text-white px-4 py-3 rounded-xl text-sm text-left whitespace-nowrap shadow-xl border border-white/10 pointer-events-none transition-opacity duration-300 ${
+                              open ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                            }`}
+                          >
+                            {pin.titles.slice(0, 3).map((t, i) => (
+                              <div key={i} className="font-semibold text-yellow-300">{t}</div>
+                            ))}
+                            {pin.titles.length > 3 && (
+                              <div className="text-xs text-yellow-200">and {pin.titles.length - 3} more</div>
+                            )}
+                            {pin.country && (
+                              <div className="text-xs text-gray-300 mt-1 flex items-center gap-1">
+                                <MapPin className="h-3 w-3" />
+                                {pin.country}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
